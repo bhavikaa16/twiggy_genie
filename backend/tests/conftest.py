@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
@@ -46,18 +45,19 @@ def _resolve_test_db_url() -> str:
     return test_url
 
 
+_VALIDATED_TEST_DB_URL: str | None = None
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Fail fast before any test runs if TEST_DATABASE_URL is missing or unsafe."""
+    global _VALIDATED_TEST_DB_URL
     configure_event_loop()
-    test_url = _resolve_test_db_url()
-    # Point subprocess/alembic helpers at the test database explicitly.
-    os.environ["DATABASE_URL_DIRECT"] = test_url
-    get_settings.cache_clear()
+    _VALIDATED_TEST_DB_URL = _resolve_test_db_url()
 
 
 @pytest.fixture(scope="session")
 def test_db_url() -> str:
-    return _resolve_test_db_url()
+    return _VALIDATED_TEST_DB_URL or _resolve_test_db_url()
 
 
 @pytest.fixture(scope="session")

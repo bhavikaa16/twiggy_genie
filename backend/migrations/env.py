@@ -19,11 +19,15 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-settings = get_settings()
-# Migrations always use DATABASE_URL_DIRECT when configured (falls back to DATABASE_URL).
+# Use caller-provided sqlalchemy.url (e.g. pytest targeting TEST_DATABASE_URL),
+# otherwise fall back to DATABASE_URL_DIRECT (or DATABASE_URL).
 # ConfigParser treats '%' as interpolation syntax, so escape it cleanly.
-db_url = settings.database_url_direct_async
-config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
+existing_url = config.get_main_option("sqlalchemy.url")
+if not existing_url:
+    settings = get_settings()
+    config.set_main_option(
+        "sqlalchemy.url", settings.database_url_direct_async.replace("%", "%%")
+    )
 
 target_metadata = Base.metadata
 
