@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import (
 from app.api.eval_token import reset_rate_limiter
 from app.config import configure_event_loop, get_settings, normalize_database_url
 from app.db.models import Base, User
-from app.db.session import get_db
+from app.db.session import get_db, set_session_factory_override
 from app.main import create_app
 
 configure_event_loop()
@@ -115,13 +115,41 @@ async def client(db_engine: AsyncEngine) -> AsyncGenerator[AsyncClient, None]:
             yield session
 
     app.dependency_overrides[get_db] = _override_get_db
+    set_session_factory_override(factory)
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://testserver",
-    ) as ac:
-        yield ac
+    import asyncio
 
+    ready = asyncio.Event()
+    stop = asyncio.Event()
+    startup_error: list[BaseException] = []
+
+    async def _run_lifespan() -> None:
+        try:
+            async with app.router.lifespan_context(app):
+                ready.set()
+                await stop.wait()
+        except BaseException as exc:
+            startup_error.append(exc)
+            ready.set()
+
+    # Keep lifespan __aenter__ and __aexit__ inside the exact same asyncio task
+    # so anyio cancel scopes used by MCP's session manager exit cleanly.
+    lifespan_task = asyncio.create_task(_run_lifespan())
+    await ready.wait()
+    if startup_error:
+        raise startup_error[0]
+
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as ac:
+            yield ac
+    finally:
+        stop.set()
+        await lifespan_task
+
+    set_session_factory_override(None)
     app.dependency_overrides.clear()
     reset_rate_limiter()
 

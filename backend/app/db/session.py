@@ -15,6 +15,15 @@ from app.config import get_settings
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
+_session_factory_override: async_sessionmaker[AsyncSession] | None = None
+
+
+def set_session_factory_override(
+    factory: async_sessionmaker[AsyncSession] | None,
+) -> None:
+    """Override the session factory (used by tests to isolate /mcp and /ready)."""
+    global _session_factory_override
+    _session_factory_override = factory
 
 
 def create_engine_for_url(url: str) -> AsyncEngine:
@@ -40,6 +49,8 @@ def get_engine() -> AsyncEngine:
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:
     global _session_factory
+    if _session_factory_override is not None:
+        return _session_factory_override
     if _session_factory is None:
         _session_factory = async_sessionmaker(
             bind=get_engine(),
