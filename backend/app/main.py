@@ -13,6 +13,8 @@ from sqlalchemy import text
 from app.api.auth import router as auth_router
 from app.api.cart import router as cart_router
 from app.api.catalog import router as catalog_router
+from app.api.chat import router as chat_router
+from app.api.context import router as context_router
 from app.api.eval_token import router as eval_token_router
 from app.api.orders import router as orders_router
 from app.api.profile import router as profile_router
@@ -39,7 +41,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="Twiggy Genie API",
-        version="0.2.0",
+        version="0.3.0",
         lifespan=lifespan,
     )
 
@@ -60,6 +62,8 @@ def create_app() -> FastAPI:
     app.include_router(catalog_router)
     app.include_router(cart_router)
     app.include_router(orders_router)
+    app.include_router(chat_router)
+    app.include_router(context_router)
 
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:

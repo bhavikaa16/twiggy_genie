@@ -1,4 +1,4 @@
-# Pinned Phase 1 dependencies (verified on Python 3.12.10)
+# Pinned dependencies (verified on Python 3.12.10)
 fastapi==0.168.5
 uvicorn[standard]==0.58.0
 pydantic[email]==2.14.4
@@ -10,6 +10,7 @@ pyjwt==2.15.1
 argon2-cffi==25.1.0
 python-dotenv==1.2.5
 mcp==2.4.0
+google-genai==3.12.0
 httpx==0.29.0
 pytest==9.2.0
 pytest-asyncio==1.5.0

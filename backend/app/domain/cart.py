@@ -100,6 +100,9 @@ async def _load_cart_snapshot(
             .join(Restaurant, Dish.restaurant_id == Restaurant.id)
             .where(CartItem.user_id == user.id)
             .order_by(CartItem.dish_id)
+            # Core INSERT..ON CONFLICT / DELETE bypasses SQLAlchemy's identity map,
+            # so always refresh ORM instances from Postgres when building the snapshot.
+            .execution_options(populate_existing=True)
         )
     ).all()
 
