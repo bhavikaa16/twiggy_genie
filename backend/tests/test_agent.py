@@ -463,6 +463,87 @@ async def test_agent_high_value_requires_second_approval_and_context_suggestions
         await db_session.commit()
 
 
+async def test_chat_sessions_list_messages_and_404_isolation(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """GET /api/chat/sessions and /messages enforce order, titles, and 404 isolation."""
+    t1_resp = await client.post(
+        "/api/eval/token",
+        json={"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500},
+    )
+    t2_resp = await client.post(
+        "/api/eval/token",
+        json={"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500},
+    )
+    tok1 = t1_resp.json()["token"]
+    tok2 = t2_resp.json()["token"]
+    u1_id = uuid.UUID(decode_access_token(tok1)["sub"])
+    u2_id = uuid.UUID(decode_access_token(tok2)["sub"])
+    h1 = {"Authorization": f"Bearer {tok1}"}
+    h2 = {"Authorization": f"Bearer {tok2}"}
+
+    try:
+        # Session 1
+        llm1 = FakeLLMAdapter([LLMResponse(text="Here are some veg picks.")])
+        set_chat_overrides(
+            llm_factory=lambda: llm1,
+            mcp_factory=lambda t: MCPToolClient(
+                t, base_url="http://testserver", transport=client._transport
+            ),
+        )
+        r1 = await client.post("/api/chat", headers=h1, json={"message": "Find veg dosa"})
+        s1_id = dict(_parse_sse(r1.text))["session"]["session_id"]
+
+        # Session 2 (more recent)
+        llm2 = FakeLLMAdapter([LLMResponse(text="Found biryani options.")])
+        set_chat_overrides(
+            llm_factory=lambda: llm2,
+            mcp_factory=lambda t: MCPToolClient(
+                t, base_url="http://testserver", transport=client._transport
+            ),
+        )
+        r2 = await client.post("/api/chat", headers=h1, json={"message": "Spicy biryani please"})
+        s2_id = dict(_parse_sse(r2.text))["session"]["session_id"]
+
+        # Empty session owned by user 1 -> title should fall back to "New chat".
+        empty_cs = ChatSession(user_id=u1_id, constraints={})
+        db_session.add(empty_cs)
+        await db_session.commit()
+        await db_session.refresh(empty_cs)
+
+        # List sessions: most recent first.
+        list_resp = await client.get("/api/chat/sessions", headers=h1)
+        assert list_resp.status_code == 200
+        sessions = list_resp.json()["sessions"]
+        assert [s["id"] for s in sessions] == [str(empty_cs.id), s2_id, s1_id]
+        assert sessions[0]["title"] == "New chat"
+        assert sessions[1]["title"] == "Spicy biryani please"
+        assert sessions[2]["title"] == "Find veg dosa"
+
+        # Messages for session 1 in order.
+        msgs_resp = await client.get(f"/api/chat/sessions/{s1_id}/messages", headers=h1)
+        assert msgs_resp.status_code == 200
+        msgs = msgs_resp.json()["messages"]
+        assert [(m["role"], m["text"]) for m in msgs] == [
+            ("user", "Find veg dosa"),
+            ("assistant", "Here are some veg picks."),
+        ]
+
+        # Another user gets strict 404 (and bad UUID also returns 404).
+        assert (await client.get(f"/api/chat/sessions/{s1_id}/messages", headers=h2)).status_code == 404
+        assert (await client.get("/api/chat/sessions/not-a-uuid/messages", headers=h1)).status_code == 404
+
+        # Other user's session list stays empty.
+        u2_list = await client.get("/api/chat/sessions", headers=h2)
+        assert u2_list.status_code == 200 and u2_list.json()["sessions"] == []
+    finally:
+        set_chat_overrides()
+        reset_chat_rate_limiter()
+        await db_session.execute(delete(User).where(User.id.in_([u1_id, u2_id])))
+        await db_session.commit()
+
+
 async def test_non_approval_clears_pending_confirmation_before_later_yes(
     client: AsyncClient,
     db_session: AsyncSession,

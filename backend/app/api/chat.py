@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.llm.base import LLMAdapter
@@ -20,7 +21,7 @@ from app.agent.loop import run_chat_turn, run_confirm_turn
 from app.agent.mcp_client import MCPToolClient
 from app.auth.deps import get_current_user
 from app.config import get_settings
-from app.db.models import User
+from app.db.models import ChatMessage, ChatSession, User
 from app.db.session import get_db
 from app.errors import AppError
 
@@ -144,6 +145,150 @@ async def post_chat(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+def _extract_plain_text(parts: Any) -> str:
+    """Extract user-visible text from stored message JSON parts."""
+    if not isinstance(parts, list):
+        return ""
+    chunks: list[str] = []
+    for p in parts:
+        if not isinstance(p, dict):
+            continue
+        if p.get("thought") is True:
+            continue
+        if "function_call" in p or "function_response" in p:
+            continue
+        text = p.get("text")
+        if isinstance(text, str) and text.strip():
+            chunks.append(text.strip())
+    return "\n".join(chunks).strip()
+
+
+def _make_session_title(raw_text: str, max_len: int = 60) -> str:
+    cleaned = " ".join((raw_text or "").split())
+    if not cleaned:
+        return "New chat"
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max_len - 1].rstrip() + "…"
+
+
+@router.get("/sessions")
+async def list_chat_sessions(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Return the authenticated user's chat sessions ordered most recent first."""
+    sessions = (
+        (
+            await db.execute(
+                select(ChatSession)
+                .where(ChatSession.user_id == current_user.id)
+                .order_by(ChatSession.created_at.desc(), ChatSession.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not sessions:
+        return {"ok": True, "sessions": []}
+
+    session_ids = [s.id for s in sessions]
+    user_msgs = (
+        (
+            await db.execute(
+                select(ChatMessage)
+                .where(
+                    ChatMessage.session_id.in_(session_ids),
+                    ChatMessage.role == "user",
+                )
+                .order_by(ChatMessage.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    first_text_by_session: dict[uuid.UUID, str] = {}
+    for msg in user_msgs:
+        if msg.session_id in first_text_by_session:
+            continue
+        txt = _extract_plain_text(msg.parts)
+        if txt:
+            first_text_by_session[msg.session_id] = txt
+
+    return {
+        "ok": True,
+        "sessions": [
+            {
+                "id": str(s.id),
+                "created_at": s.created_at.isoformat(),
+                "title": _make_session_title(first_text_by_session.get(s.id, "")),
+            }
+            for s in sessions
+        ],
+    }
+
+
+@router.get("/sessions/{session_id}/messages")
+async def get_chat_session_messages(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Return ordered user/assistant text messages for an owned session (404 otherwise)."""
+    try:
+        sid = uuid.UUID(session_id.strip())
+    except ValueError as exc:
+        raise AppError(
+            code="NOT_FOUND",
+            message="Chat session not found.",
+            status_code=404,
+            details={"session_id": session_id},
+        ) from exc
+
+    session = (
+        await db.execute(
+            select(ChatSession).where(
+                ChatSession.id == sid,
+                ChatSession.user_id == current_user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if session is None:
+        raise AppError(
+            code="NOT_FOUND",
+            message="Chat session not found.",
+            status_code=404,
+            details={"session_id": session_id},
+        )
+
+    rows = (
+        (
+            await db.execute(
+                select(ChatMessage)
+                .where(ChatMessage.session_id == sid)
+                .order_by(ChatMessage.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    messages: list[dict[str, str]] = []
+    for row in rows:
+        txt = _extract_plain_text(row.parts)
+        if not txt:
+            continue
+        role = "user" if row.role == "user" else "assistant"
+        messages.append({"id": str(row.id), "role": role, "text": txt})
+
+    return {
+        "ok": True,
+        "session_id": str(sid),
+        "messages": messages,
+    }
 
 
 @router.post("/confirm")

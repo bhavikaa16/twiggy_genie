@@ -1,9 +1,15 @@
-import { useCallback, useRef, useState } from "react";
-import { streamChat, streamChatConfirm } from "../api/client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  fetchChatSessions,
+  fetchSessionMessages,
+  streamChat,
+  streamChatConfirm,
+} from "../api/client";
 import type { SSEEvent } from "../api/sse";
 import type {
   CartState,
   ChatMessage,
+  ChatSessionSummary,
   ConfirmPayload,
   TraceEvent,
 } from "../api/types";
@@ -22,6 +28,8 @@ export function useChat({
   onSpeak,
 }: UseChatOptions) {
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [traces, setTraces] = useState<TraceEvent[]>([]);
   const [sending, setSending] = useState(false);
@@ -30,6 +38,34 @@ export function useChat({
   );
   const pendingCallsRef = useRef<TraceEvent[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+
+  const refreshSessions = useCallback(async () => {
+    if (!token) {
+      setSessions([]);
+      return;
+    }
+    setSessionsLoading(true);
+    try {
+      const res = await fetchChatSessions(token);
+      setSessions(res.sessions || []);
+    } catch {
+      // Keep existing sessions list on transient failure.
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) {
+      setSessionId(null);
+      setSessions([]);
+      setMessages([]);
+      setTraces([]);
+      setPendingConfirm(null);
+      return;
+    }
+    void refreshSessions();
+  }, [token, refreshSessions]);
 
   const handleSSEEvent = useCallback(
     (ev: SSEEvent, assistantId: string) => {
@@ -214,9 +250,10 @@ export function useChat({
               Boolean(m.orderId),
           ),
         );
+        void refreshSessions();
       }
     },
-    [token, sessionId, sending, handleSSEEvent],
+    [token, sessionId, sending, handleSSEEvent, refreshSessions],
   );
 
   const confirmOrder = useCallback(
@@ -253,8 +290,49 @@ export function useChat({
 
   const clearTrace = useCallback(() => setTraces([]), []);
 
+  const startNewChat = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setSending(false);
+    setSessionId(null);
+    setMessages([]);
+    setTraces([]);
+    pendingCallsRef.current = [];
+    setPendingConfirm(null);
+  }, []);
+
+  const loadSession = useCallback(
+    async (targetSessionId: string) => {
+      if (!token) return;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setSending(false);
+      setPendingConfirm(null);
+      setTraces([]);
+      pendingCallsRef.current = [];
+      try {
+        const res = await fetchSessionMessages(token, targetSessionId);
+        setSessionId(res.session_id);
+        setMessages(
+          res.messages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            text: m.text,
+          })),
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not load chat session";
+        setMessages([{ id: `err-${Date.now()}`, role: "error", text: msg }]);
+      }
+    },
+    [token],
+  );
+
   return {
     sessionId,
+    sessions,
+    sessionsLoading,
     messages,
     traces,
     sending,
@@ -262,5 +340,8 @@ export function useChat({
     sendMessage,
     confirmOrder,
     clearTrace,
+    refreshSessions,
+    startNewChat,
+    loadSession,
   };
 }

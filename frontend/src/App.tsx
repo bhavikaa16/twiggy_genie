@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Brain,
+  History,
+  MessageSquarePlus,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -11,6 +13,7 @@ import type { ContextSuggestions } from "./api/types";
 import { AuthScreen, ProfileModal } from "./components/Auth";
 import { CartPanel } from "./components/CartPanel";
 import { Chat } from "./components/Chat";
+import { ChatHistoryDrawer } from "./components/ChatHistoryDrawer";
 import { TraceDrawer } from "./components/TraceDrawer";
 import { useAuth } from "./hooks/useAuth";
 import { useCartAndOrders } from "./hooks/useCartAndOrders";
@@ -31,6 +34,7 @@ export default function App() {
   } = useCartAndOrders(token);
 
   const [traceOpen, setTraceOpen] = useState(false);
+  const [chatsOpen, setChatsOpen] = useState(false);
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [weather, setWeather] = useState("clear");
@@ -57,12 +61,18 @@ export default function App() {
   );
 
   const {
+    sessionId,
+    sessions,
+    sessionsLoading,
     messages,
     traces,
     sending,
     sendMessage,
     confirmOrder,
     clearTrace,
+    refreshSessions,
+    startNewChat,
+    loadSession,
   } = useChat({
     token,
     onCartUpdate: setCart,
@@ -139,6 +149,29 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              void refreshSessions();
+              setChatsOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-xs font-medium text-stone-700 transition"
+            aria-label="Open chat history"
+          >
+            <History className="w-3.5 h-3.5 text-brand-600" />
+            <span className="hidden sm:inline">Chats</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={startNewChat}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-brand-200 bg-brand-50 hover:bg-brand-100 text-xs font-semibold text-brand-700 transition"
+            aria-label="Start a new chat"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">+ New Chat</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setTraceOpen(true)}
@@ -233,6 +266,16 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <ChatHistoryDrawer
+        open={chatsOpen}
+        sessions={sessions}
+        activeSessionId={sessionId}
+        loading={sessionsLoading}
+        onClose={() => setChatsOpen(false)}
+        onNewChat={startNewChat}
+        onSelectSession={(id) => void loadSession(id)}
+      />
 
       <TraceDrawer
         open={traceOpen}

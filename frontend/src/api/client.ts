@@ -1,6 +1,7 @@
 import { streamSSE, type SSEEvent } from "./sse";
 import type {
   CartState,
+  ChatSessionSummary,
   ContextSuggestions,
   OrderSummary,
   UserProfile,
@@ -143,6 +144,29 @@ export function fetchContextSuggestions(
 ): Promise<ContextSuggestions> {
   return apiFetch<ContextSuggestions>(
     `/api/context/suggestions?weather=${encodeURIComponent(weather)}`,
+    token,
+  );
+}
+
+export function fetchChatSessions(
+  token: string,
+): Promise<{ ok: boolean; sessions: ChatSessionSummary[] }> {
+  return apiFetch<{ ok: boolean; sessions: ChatSessionSummary[] }>(
+    "/api/chat/sessions",
+    token,
+  );
+}
+
+export function fetchSessionMessages(
+  token: string,
+  sessionId: string,
+): Promise<{
+  ok: boolean;
+  session_id: string;
+  messages: Array<{ id: string; role: "user" | "assistant"; text: string }>;
+}> {
+  return apiFetch(
+    `/api/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
     token,
   );
 }

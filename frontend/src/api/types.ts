@@ -129,6 +129,12 @@ export interface ChatMessage {
   orderId?: string;
 }
 
+export interface ChatSessionSummary {
+  id: string;
+  created_at: string;
+  title: string;
+}
+
 export interface UsualOrder {
   restaurantId: string;
   restaurantName: string;
