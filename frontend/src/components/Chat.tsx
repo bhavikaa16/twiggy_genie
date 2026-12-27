@@ -252,7 +252,12 @@ export function Chat({
       >
         <VoiceButton
           onTranscript={(text) => {
-            setInput((prev) => (prev ? `${prev} ${text}` : text));
+            const cleaned = text.trim();
+            if (!cleaned) return;
+            setInput((prev) => {
+              const base = prev.trim();
+              return base ? `${base} ${cleaned}` : cleaned;
+            });
             inputRef.current?.focus();
           }}
           ttsEnabled={ttsEnabled}
