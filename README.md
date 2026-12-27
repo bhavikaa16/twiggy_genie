@@ -2,9 +2,25 @@
 
 Safety-first AI food ordering built with **FastAPI**, **Neon Postgres**, **MCP (`mcp==2.4.0`, Streamable HTTP at `/mcp`)**, **Google Gemini (`google-genai`)**, and **React + TypeScript + Vite + Tailwind CSS**.
 
-- **Live Render URL:** `https://<your-render-app>.onrender.com` *(replace after Render deploy)*
+- **Live Render URL:** https://twiggy-genie-m6wl.onrender.com
 - **Architecture & design decisions:** [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Full evaluation report:** [evals/report.md](evals/report.md)
+
+---
+
+## Live Deployment
+
+- **Web App:** https://twiggy-genie-m6wl.onrender.com
+- **Health Check:** https://twiggy-genie-m6wl.onrender.com/health
+- **Streamable HTTP MCP Endpoint:** https://twiggy-genie-m6wl.onrender.com/mcp
+
+### Quick Eval Token & MCP Verification
+
+```bash
+curl -X POST https://twiggy-genie-m6wl.onrender.com/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
 
 ---
 
@@ -68,7 +84,7 @@ cd backend
 ## Minting an Eval Bearer Token
 
 ```bash
-curl -X POST https://<your-render-app>.onrender.com/api/eval/token \
+curl -X POST https://twiggy-genie-m6wl.onrender.com/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
@@ -86,7 +102,7 @@ All MCP clients authenticate using the Bearer token from `POST /api/eval/token` 
 
 ### Claude Desktop (Native Custom Connector)
 1. Open **Settings → Connectors → Add custom connector**.
-2. Set URL to `https://<your-render-app>.onrender.com/mcp`.
+2. Set URL to `https://twiggy-genie-m6wl.onrender.com/mcp`.
 3. Add request header `Authorization: Bearer <TOKEN>`.
 
 ### Claude Desktop (`mcp-remote` fallback in `claude_desktop_config.json`)
@@ -98,7 +114,7 @@ All MCP clients authenticate using the Bearer token from `POST /api/eval/token` 
       "args": [
         "-y",
         "mcp-remote",
-        "https://<your-render-app>.onrender.com/mcp",
+        "https://twiggy-genie-m6wl.onrender.com/mcp",
         "--header",
         "Authorization:${AUTH}"
       ],
@@ -115,7 +131,7 @@ All MCP clients authenticate using the Bearer token from `POST /api/eval/token` 
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "https://<your-render-app>.onrender.com/mcp",
+      "url": "https://twiggy-genie-m6wl.onrender.com/mcp",
       "headers": {
         "Authorization": "Bearer <TOKEN>"
       }
@@ -128,7 +144,7 @@ All MCP clients authenticate using the Bearer token from `POST /api/eval/token` 
 ```bash
 npx @modelcontextprotocol/inspector
 ```
-Choose **Streamable HTTP**, URL `https://<your-render-app>.onrender.com/mcp`, and add header `Authorization: Bearer <TOKEN>`.
+Choose **Streamable HTTP**, URL `https://twiggy-genie-m6wl.onrender.com/mcp`, and add header `Authorization: Bearer <TOKEN>`.
 
 ---
 
