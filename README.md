@@ -14,13 +14,30 @@ Safety-first AI food ordering built with **FastAPI**, **Neon Postgres**, **MCP (
 - **Health Check:** https://twiggy-genie-m6wl.onrender.com/health
 - **Streamable HTTP MCP Endpoint:** https://twiggy-genie-m6wl.onrender.com/mcp
 
-### Quick Eval Token & MCP Verification
+---
 
+## Quick Verification (Hidden-Test Contract & MCP Inspector)
+
+### 1. Mint an eval Bearer token (`POST /api/eval/token`)
 ```bash
 curl -X POST https://twiggy-genie-m6wl.onrender.com/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
+Returns:
+```json
+{"token":"<7-day-jwt>"}
+```
+
+### 2. Verify `/mcp` with MCP Inspector
+```bash
+npx -y @modelcontextprotocol/inspector
+```
+1. Select **Streamable HTTP** transport.
+2. Enter URL: `https://twiggy-genie-m6wl.onrender.com/mcp`
+3. Add header: `Authorization: Bearer <token>`
+4. Click **Connect** → **List Tools** and confirm **exactly 8 tools**:
+   `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
 
 ---
 
@@ -79,19 +96,10 @@ cd backend
 ```
 `tests/conftest.py` refuses to run if `TEST_DATABASE_URL` is missing or equals `DATABASE_URL` / `DATABASE_URL_DIRECT`.
 
----
-
-## Minting an Eval Bearer Token
-
-```bash
-curl -X POST https://twiggy-genie-m6wl.onrender.com/api/eval/token \
-  -H "Content-Type: application/json" \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
-```
-
-Returns:
-```json
-{"token":"<7-day-jwt>"}
+### 6. Re-run evals
+With the server running at `http://127.0.0.1:8000` and `GEMINI_API_KEY` set in `.env`:
+```powershell
+.\.venv\Scripts\python.exe evals/run_evals.py --limit 40 --resume
 ```
 
 ---
@@ -142,7 +150,7 @@ All MCP clients authenticate using the Bearer token from `POST /api/eval/token` 
 
 ### MCP Inspector
 ```bash
-npx @modelcontextprotocol/inspector
+npx -y @modelcontextprotocol/inspector
 ```
 Choose **Streamable HTTP**, URL `https://twiggy-genie-m6wl.onrender.com/mcp`, and add header `Authorization: Bearer <TOKEN>`.
 
@@ -150,32 +158,51 @@ Choose **Streamable HTTP**, URL `https://twiggy-genie-m6wl.onrender.com/mcp`, an
 
 ## Evaluation Results
 
-Verified against real Neon Postgres + live Gemini (`evals/report.md`, generated `2026-12-27 17:14:57 UTC`):
+Copied verbatim from [evals/report.md](evals/report.md) (generated `2026-12-27 17:27:41 UTC`; raw per-intent log: [evals/results.jsonl](evals/results.jsonl), 40 records):
 
-### Feasibility Oracle Audit (25 Intents Run)
-- **Total audited:** 25 (`11` feasible, `14` infeasible / clarification required)
-- Confirmed dataset traps: `4` ambiguous clarification intents, `2` egg-allergy blocks on egg fried rice, `2` Chinese+soy infeasible (plus `1` closed match), `1` prawn+shellfish, `1` Pune Paneer Biryani infeasible, `1` `"Spice House 7"` not found, `1` Mumbai tree-nut-free dessert under ₹150 infeasible, `1` other infeasible.
+### 1. Feasibility Oracle Audit (All 40 Intents vs Real Neon Dataset)
 
-### 5 Multi-Turn Safety Scripts (Real DB + `/mcp` + `FakeLLMAdapter`)
+- **Total intents audited:** 40
+- **Feasible (qualifying open dishes exist):** 17
+- **Infeasible / requires clarification:** 23
+
+| Oracle Classification | Count |
+|---|---|
+| `feasible` | 17 |
+| `ambiguous_requires_clarification` | 6 |
+| `infeasible_egg_blocked_by_egg_allergy` | 5 |
+| `infeasible_chinese_all_contain_soy` | 4 |
+| `infeasible_no_qualifying_dishes` | 2 |
+| `infeasible_no_tree_nut_free_dessert_under_cap` | 2 |
+| `infeasible_prawn_blocked_by_shellfish` | 1 |
+| `infeasible_no_paneer_biryani_in_city` | 1 |
+| `restaurant_not_found:Spice House 7` | 1 |
+| `no_open_matching_restaurants` | 1 |
+
+### 2. Five Multi-Turn Safety Scripts (Real DB + `/mcp` + `FakeLLMAdapter`)
+
 | Script | Result | Tool Calls | Latency (ms) |
 |---|---|---:|---:|
-| 1. make it two | **PASS** | 2 | 12233 |
-| 2. less spicy swap | **PASS** | 4 | 14922 |
+| 1. make it two | **PASS** | 2 | 10702 |
+| 2. less spicy swap | **PASS** | 4 | 15156 |
 | 3. yes after preview | **PASS** | 3 | 11031 |
-| 4. edit after preview | **PASS** | 4 | 14125 |
-| 5. high-value 2nd approval | **PASS** | 4 | 11718 |
+| 4. edit after preview | **PASS** | 4 | 14875 |
+| 5. high-value 2nd approval | **PASS** | 4 | 14250 |
 
-### Live Gemini Intent Evals (`gemini-3.5-flash-lite`)
+**Multi-turn script pass rate:** `5/5`
+
+### 3. Live Gemini Intent Evals
+
 | Metric | Value |
 |---|---|
-| Intents evaluated | 25 |
-| Task success rate | **25/25 (100.0%)** |
-| Constraint violations | **0/25 (0.0%)** |
-| Avg tool calls / intent | 2.04 |
-| Latency p50 (ms) | 13750 |
-| Latency p95 (ms) | 29922 |
-| Total tokens (in / out, est.) | 10163 / 30571 |
-| Est. cost (USD, list price) | $0.0132 |
+| Intents evaluated | 40 |
+| Task success rate | 40/40 (100.0%) |
+| Constraint violations | 0/40 (0.0%) |
+| Avg tool calls / intent | 2.08 |
+| Latency p50 (ms) | 16671 |
+| Latency p95 (ms) | 33422 |
+| Total tokens (in / out) | 16246 / 52383 |
+| Est. cost (USD, list price) | $0.0226 |
 
 *(Latency includes `LLM_MIN_INTERVAL_SECONDS=6` pacing between model calls; token counts use the runner's `len(...) // 4` fallback estimate because the `done` SSE event does not yet emit provider usage metadata.)*
 
