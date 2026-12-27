@@ -32,6 +32,7 @@ def create_engine_for_url(url: str) -> AsyncEngine:
         url,
         echo=False,
         pool_pre_ping=True,
+        pool_recycle=240,
         pool_size=5,
         max_overflow=10,
         # Avoid prepared statement cache issues behind Neon/PgBouncer transaction pooling.
