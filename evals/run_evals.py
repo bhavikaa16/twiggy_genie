@@ -381,6 +381,9 @@ async def run_live_intents(
                     await s.commit()
 
                 tool_calls = sum(1 for n, _ in events if n == "tool_call")
+                usage = next((d for n, d in events if n == "done"), {})
+                in_tok = int(usage.get("input_tokens") or max(1, len(intent["text"]) // 4 + 400))
+                out_tok = int(usage.get("output_tokens") or max(1, sum(len(json.dumps(d)) for _, d in events) // 4))             
                 rec = {
                     "intent_id": iid,
                     "city": profile["city"],
@@ -393,8 +396,8 @@ async def run_live_intents(
                     "notes": check.notes,
                     "tool_calls": tool_calls,
                     "latency_ms": round(latency_ms, 1),
-                    "input_tokens": 0,
-                    "output_tokens": 0,
+                    "input_tokens": in_tok,
+                    "output_tokens": out_tok,
                 }
                 records.append(rec)
                 with RESULTS_PATH.open("a", encoding="utf-8") as f:
@@ -541,4 +544,6 @@ async def _async_main() -> None:
 
 
 if __name__ == "__main__":
+    configure_event_loop()
     asyncio.run(_async_main())
+
