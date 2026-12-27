@@ -1,4 +1,9 @@
-"""Deterministic tighten-only constraint extraction from user chat messages."""
+"""Deterministic constraint extraction from user chat messages.
+
+Allergens, diet, ETA, and spice constraints are strictly tighten-only.
+Budget (``max_budget``) can be overwritten when the user explicitly states a
+new session budget (e.g., "increase the budget to 1000", "budget 1500").
+"""
 
 from __future__ import annotations
 
@@ -29,7 +34,11 @@ _ALLERGEN_TRIGGERS: tuple[tuple[re.Pattern[str], list[str]], ...] = (
 )
 
 _BUDGET_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"(?:under|below|max|within|upto|up\s+to|budget(?:\s+of|\s+is)?|less\s+than|not\s+more\s+than)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})", re.I),
+    re.compile(
+        r"(?:increase|raise|bump|change|update|set)\s+(?:the\s+|my\s+)?(?:session\s+)?(?:budget|limit)(?:\s+from\s+(?:₹|rs\.?|inr)?\s*\d{2,5})?\s+(?:to|as|=)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})",
+        re.I,
+    ),
+    re.compile(r"(?:under|below|max|within|upto|up\s+to|budget(?:\s+of|\s+is|\s+to)?|less\s+than|not\s+more\s+than)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})", re.I),
     re.compile(r"(?:₹|rs\.?|inr)\s*(\d{2,5})\s*(?:ke\s+andar|max|limit|budget|se\s+kam)?", re.I),
     re.compile(r"\b(\d{2,5})\s*(?:ke\s+andar|se\s+kam|rupees?\s*(?:max|under|limit)?)\b", re.I),
 )
@@ -74,19 +83,26 @@ def extract_constraints(message: str) -> dict[str, Any]:
     if diet:
         extracted["diet"] = diet
 
-    # Budget (pick tightest integer mentioned in a budget context)
-    budgets: list[int] = []
-    for pattern in _BUDGET_PATTERNS:
-        for match in pattern.finditer(text):
-            # Skip matches followed by minutes/mins (that's ETA, not rupees).
-            tail = text[match.end() : match.end() + 10].lower()
-            if re.match(r"^\s*(?:mins?|minutes?|hrs?|hours?)", tail):
-                continue
-            val = int(match.group(1))
-            if 50 <= val <= 50000:
-                budgets.append(val)
-    if budgets:
-        extracted["max_budget"] = min(budgets)
+    # Budget: prefer explicit raise/update/change statements when present so
+    # phrases like "change budget from 500 to 1000" resolve to the target 1000.
+    explicit_update = _BUDGET_PATTERNS[0].findall(text)
+    if explicit_update:
+        val = int(explicit_update[-1])
+        if 50 <= val <= 50000:
+            extracted["max_budget"] = val
+    else:
+        budgets: list[int] = []
+        for pattern in _BUDGET_PATTERNS[1:]:
+            for match in pattern.finditer(text):
+                # Skip matches followed by minutes/mins (that's ETA, not rupees).
+                tail = text[match.end() : match.end() + 10].lower()
+                if re.match(r"^\s*(?:mins?|minutes?|hrs?|hours?)", tail):
+                    continue
+                val = int(match.group(1))
+                if 50 <= val <= 50000:
+                    budgets.append(val)
+        if budgets:
+            extracted["max_budget"] = budgets[-1]
 
     # ETA
     etas: list[int] = []
@@ -114,7 +130,12 @@ def merge_constraints(
     existing: dict[str, Any] | None,
     new_constraints: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Merge extracted constraints into session constraints (tighten-only)."""
+    """Merge extracted constraints into session constraints.
+
+    Allergens, diet, ETA, and spice remain strictly tighten-only.
+    An explicit new ``max_budget`` overwrites the previous session budget so
+    users can raise or adjust their budget mid-chat.
+    """
     merged = dict(existing or {})
     if not new_constraints:
         return merged
@@ -128,9 +149,7 @@ def merge_constraints(
         merged["diet"] = _stricter_diet(merged.get("diet"), new_constraints["diet"])
 
     if new_constraints.get("max_budget") is not None:
-        cur = merged.get("max_budget")
-        cand = int(new_constraints["max_budget"])
-        merged["max_budget"] = cand if cur is None else min(int(cur), cand)
+        merged["max_budget"] = int(new_constraints["max_budget"])
 
     if new_constraints.get("max_eta_minutes") is not None:
         cur = merged.get("max_eta_minutes")

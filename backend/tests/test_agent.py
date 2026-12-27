@@ -44,7 +44,7 @@ def _parse_sse(raw_text: str) -> list[tuple[str, dict[str, Any]]]:
     return events
 
 
-def test_constraint_extraction_and_tighten_only_merge() -> None:
+def test_constraint_extraction_and_budget_update() -> None:
     c1 = extract_constraints("kuch spicy with no peanuts under ₹600 within 30 mins")
     assert c1["allergens"] == ["peanut"]
     assert c1["max_budget"] == 600
@@ -55,7 +55,7 @@ def test_constraint_extraction_and_tighten_only_merge() -> None:
     merged = merge_constraints(c1, c2)
     assert merged["allergens"] == ["peanut", "tree_nut"]
     assert merged["diet"] == "jain"
-    assert merged["max_budget"] == 400  # tightened, never loosened
+    assert merged["max_budget"] == 400
     assert merged["max_eta_minutes"] == 30
 
     # Injection into search_restaurants forces constraints even when LLM omits them.
@@ -72,7 +72,7 @@ def test_constraint_extraction_and_tighten_only_merge() -> None:
     assert injected["max_eta_minutes"] == 30
     assert injected["min_spice"] == 3
 
-    # Request can tighten further, never relax merged cap.
+    # Request can tighten further, never relax merged cap or allergens.
     tighter = inject_constraints_into_tool_args(
         "search_restaurants",
         {"max_price": 999, "exclude_allergens": ["milk"]},
@@ -81,6 +81,25 @@ def test_constraint_extraction_and_tighten_only_merge() -> None:
     )
     assert tighter["max_price"] == 400
     assert tighter["exclude_allergens"] == ["dairy", "peanut", "tree_nut"]
+
+    # Explicit budget updates in later turns overwrite max_budget while keeping
+    # diet and allergens strictly locked.
+    s1 = merge_constraints({"allergens": ["peanut"], "diet": "veg"}, extract_constraints("under 500"))
+    assert s1["max_budget"] == 500
+    assert inject_constraints_into_tool_args("add_to_cart", {"dish_id": "D0001"}, s1)["max_cart_total"] == 500
+
+    s2 = merge_constraints(s1, extract_constraints("increase budget to 1000"))
+    assert s2["max_budget"] == 1000
+    assert s2["allergens"] == ["peanut"]
+    assert s2["diet"] == "veg"
+    assert inject_constraints_into_tool_args("add_to_cart", {"dish_id": "D0001"}, s2)["max_cart_total"] == 1000
+    assert inject_constraints_into_tool_args("search_restaurants", {}, s2)["max_price"] == 1000
+
+    # Other supported budget phrasings.
+    assert extract_constraints("increase the budget to 1000")["max_budget"] == 1000
+    assert extract_constraints("change budget from 500 to 1000")["max_budget"] == 1000
+    assert extract_constraints("under 2000")["max_budget"] == 2000
+    assert extract_constraints("budget 1500")["max_budget"] == 1500
 
 
 def test_whole_message_approval_classifier() -> None:
