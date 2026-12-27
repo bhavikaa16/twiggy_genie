@@ -348,8 +348,8 @@ async def run_live_intents(
 
     engine = create_engine_for_url(db_url)
     try:
-        async with httpx.AsyncClient(base_url=base_url, timeout=90.0) as client:
-            for intent in intents:
+        async with httpx.AsyncClient(base_url=base_url, timeout=180.0) as client:
+            for idx, intent in enumerate(intents, start=1):
                 iid = int(intent["id"])
                 if iid in done_ids:
                     continue
@@ -359,17 +359,62 @@ async def run_live_intents(
                 token = tok_resp.json()["token"]
                 uid = uuid.UUID(decode_access_token(token)["sub"])
 
-                t0 = time.monotonic()
-                chat_resp = await client.post(
-                    "/api/chat",
-                    headers={"Authorization": f"Bearer {token}"},
-                    json={"message": intent["text"]},
-                )
-                latency_ms = (time.monotonic() - t0) * 1000.0
-                events = _parse_sse(chat_resp.text)
+                events: list[tuple[str, dict[str, Any]]] = []
+                latency_ms = 0.0
+                stream_error: str | None = None
+
+                for attempt in range(2):
+                    t0 = time.monotonic()
+                    try:
+                        raw_lines: list[str] = []
+                        async with client.stream(
+                            "POST",
+                            "/api/chat",
+                            headers={"Authorization": f"Bearer {token}"},
+                            json={"message": intent["text"]},
+                        ) as chat_resp:
+                            chat_resp.raise_for_status()
+                            async for line in chat_resp.aiter_lines():
+                                raw_lines.append(line)
+                        latency_ms = (time.monotonic() - t0) * 1000.0
+                        events = _parse_sse("\n".join(raw_lines))
+                        stream_error = None
+                        break
+                    except (
+                        httpx.RemoteProtocolError,
+                        httpx.ReadTimeout,
+                        httpx.ConnectError,
+                    ) as exc:
+                        latency_ms = (time.monotonic() - t0) * 1000.0
+                        stream_error = f"{type(exc).__name__}: {exc}"
+                        if attempt == 0:
+                            print(
+                                f"  [retry] intent {iid} transient error: {stream_error}",
+                                flush=True,
+                            )
+                            await asyncio.sleep(2.0)
+                            continue
+
+                if stream_error is not None:
+                    print(
+                        f"[{idx}/{len(intents)}] ERROR id={iid} | {stream_error}",
+                        flush=True,
+                    )
+                    async with AsyncSession(engine) as s:
+                        await s.execute(delete(Order).where(Order.user_id == uid))
+                        await s.execute(delete(User).where(User.id == uid))
+                        await s.commit()
+                    continue
 
                 if any(n == "error" and d.get("code") == "QUOTA_EXHAUSTED" for n, d in events):
-                    print(f"Daily quota exhausted at intent {iid}; stopping cleanly.")
+                    print(
+                        f"Daily quota exhausted at intent {iid}; stopping cleanly.",
+                        flush=True,
+                    )
+                    async with AsyncSession(engine) as s:
+                        await s.execute(delete(Order).where(Order.user_id == uid))
+                        await s.execute(delete(User).where(User.id == uid))
+                        await s.commit()
                     break
 
                 async with AsyncSession(engine) as s:
@@ -383,7 +428,7 @@ async def run_live_intents(
                 tool_calls = sum(1 for n, _ in events if n == "tool_call")
                 usage = next((d for n, d in events if n == "done"), {})
                 in_tok = int(usage.get("input_tokens") or max(1, len(intent["text"]) // 4 + 400))
-                out_tok = int(usage.get("output_tokens") or max(1, sum(len(json.dumps(d)) for _, d in events) // 4))             
+                out_tok = int(usage.get("output_tokens") or max(1, sum(len(json.dumps(d)) for _, d in events) // 4))
                 rec = {
                     "intent_id": iid,
                     "city": profile["city"],
@@ -402,6 +447,13 @@ async def run_live_intents(
                 records.append(rec)
                 with RESULTS_PATH.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(rec) + "\n")
+                badge = "PASS" if check.passed else "FAIL"
+                v_str = f" | violations={check.violations}" if check.violations else ""
+                print(
+                    f"[{idx}/{len(intents)}] {badge} id={iid} ({profile['city']}, {profile['diet']}) "
+                    f"| tools={tool_calls} | {latency_ms:.0f}ms{v_str}",
+                    flush=True,
+                )
     finally:
         await engine.dispose()
     return records
@@ -530,8 +582,10 @@ async def _async_main() -> None:
     live_records: list[dict[str, Any]] | None = None
     if not args.oracle_only and not args.scripts_only:
         if settings.gemini_api_key:
+            # The running HTTP server creates eval users on DATABASE_URL (not TEST_DATABASE_URL).
+            live_db_url = normalize_database_url(settings.database_url)
             live_records = await run_live_intents(
-                args.base_url, db_url, args.limit, args.resume
+                args.base_url, live_db_url, args.limit, args.resume
             )
         else:
             print(

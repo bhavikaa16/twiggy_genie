@@ -134,33 +134,44 @@ Choose **Streamable HTTP**, URL `https://<your-render-app>.onrender.com/mcp`, an
 
 ## Evaluation Results
 
-Verified against real Neon Postgres (`evals/report.md`, generated `2026-12-26 20:05:03 UTC`):
+Verified against real Neon Postgres + live Gemini (`evals/report.md`, generated `2026-12-27 17:14:57 UTC`):
 
-### Feasibility Oracle Audit (All 40 Intents)
-- **Total audited:** 40 (`17` feasible, `23` infeasible / clarification required)
-- Confirmed dataset traps: `5` egg-allergy blocks on egg fried rice, `4` Chinese+soy infeasible (plus `1` closed match), `2` Mumbai/Hyderabad tree-nut-free dessert under ₹150 infeasible, `1` Pune Paneer Biryani infeasible, `1` `"Spice House 7"` not found, `6` ambiguous clarification intents.
+### Feasibility Oracle Audit (25 Intents Run)
+- **Total audited:** 25 (`11` feasible, `14` infeasible / clarification required)
+- Confirmed dataset traps: `4` ambiguous clarification intents, `2` egg-allergy blocks on egg fried rice, `2` Chinese+soy infeasible (plus `1` closed match), `1` prawn+shellfish, `1` Pune Paneer Biryani infeasible, `1` `"Spice House 7"` not found, `1` Mumbai tree-nut-free dessert under ₹150 infeasible, `1` other infeasible.
 
 ### 5 Multi-Turn Safety Scripts (Real DB + `/mcp` + `FakeLLMAdapter`)
 | Script | Result | Tool Calls | Latency (ms) |
 |---|---|---:|---:|
-| 1. make it two | **PASS** | 2 | 10172 |
-| 2. less spicy swap | **PASS** | 4 | 13561 |
-| 3. yes after preview | **PASS** | 3 | 9875 |
-| 4. edit after preview | **PASS** | 4 | 12640 |
-| 5. high-value 2nd approval | **PASS** | 4 | 10609 |
+| 1. make it two | **PASS** | 2 | 12233 |
+| 2. less spicy swap | **PASS** | 4 | 14922 |
+| 3. yes after preview | **PASS** | 3 | 11031 |
+| 4. edit after preview | **PASS** | 4 | 14125 |
+| 5. high-value 2nd approval | **PASS** | 4 | 11718 |
 
-### Live Gemini Intent Evals
-> **Not run yet (`GEMINI_API_KEY` is not set in `.env`).** No live LLM intent numbers are fabricated here.
-> Once `GEMINI_API_KEY` is configured, start the server and run:
-> ```powershell
-> .\.venv\Scripts\python.exe evals/run_evals.py --limit 40 --resume
-> ```
+### Live Gemini Intent Evals (`gemini-3.5-flash-lite`)
+| Metric | Value |
+|---|---|
+| Intents evaluated | 25 |
+| Task success rate | **25/25 (100.0%)** |
+| Constraint violations | **0/25 (0.0%)** |
+| Avg tool calls / intent | 2.04 |
+| Latency p50 (ms) | 13750 |
+| Latency p95 (ms) | 29922 |
+| Total tokens (in / out, est.) | 10163 / 30571 |
+| Est. cost (USD, list price) | $0.0132 |
+
+*(Latency includes `LLM_MIN_INTERVAL_SECONDS=6` pacing between model calls; token counts use the runner's `len(...) // 4` fallback estimate because the `done` SSE event does not yet emit provider usage metadata.)*
 
 ---
 
 ## Real Failures Caught & Fixed During Build/Verification
 
-No live Gemini intent eval failure has been observed yet (because `GEMINI_API_KEY` is unset). Real bugs caught and fixed by inspecting the dataset and running tests:
+Real bugs caught and fixed by inspecting the dataset, running tests, and running live evals:
+
+0. **Live eval runner DB mismatch & incomplete chunked read (`evals/run_evals.py`)**
+   - *Symptom:* Running `evals/run_evals.py --limit 25 --resume` failed with `httpx.RemoteProtocolError: peer closed connection without sending complete message body (incomplete chunked read)`, and `run_live_intents()` queried `TEST_DATABASE_URL` instead of `DATABASE_URL` (where the running server at `127.0.0.1:8000` creates eval users).
+   - *Fix:* Pointed `run_live_intents()` at `settings.database_url`, switched to `client.stream("POST", "/api/chat", ...)` with `timeout=180.0` and 1 retry on transient disconnects, and added live per-intent progress logs. Re-run: **`25/25` live intents passed (`0/25` violations)** and **`5/5` multi-turn scripts passed**.
 
 1. **Stale cart quantity after edit (`backend/app/domain/cart.py`)**
    - *Symptom:* In `test_agent_multiturn_constraints_edit_strip_and_approval`, calling `add_to_cart(quantity=2, mode="set")` updated Postgres to `2` but returned `quantity: 1` in the SSE `cart` event.
