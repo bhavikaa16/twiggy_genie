@@ -461,3 +461,106 @@ async def test_agent_high_value_requires_second_approval_and_context_suggestions
         await db_session.execute(delete(Order).where(Order.user_id == user_id))
         await db_session.execute(delete(User).where(User.id == user_id))
         await db_session.commit()
+
+
+async def test_non_approval_clears_pending_confirmation_before_later_yes(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """A non-approval turn after preview must clear pending_confirmation_id."""
+    await seed_database(db_session)
+    dish = (
+        await db_session.execute(
+            select(Dish)
+            .join(Restaurant, Dish.restaurant_id == Restaurant.id)
+            .where(Restaurant.city == "Bengaluru", Restaurant.is_open.is_(True), Dish.veg_type == "veg")
+            .limit(1)
+        )
+    ).scalar_one()
+
+    tok_resp = await client.post(
+        "/api/eval/token",
+        json={"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 5000},
+    )
+    token = tok_resp.json()["token"]
+    user_id = uuid.UUID(decode_access_token(token)["sub"])
+    headers = {"Authorization": f"Bearer {token}"}
+
+    try:
+        # Turn 1: add + preview -> pending_confirmation_id is set.
+        t1_llm = FakeLLMAdapter(
+            [
+                LLMResponse(
+                    tool_calls=[
+                        ToolCall(id="np_a", name="add_to_cart", args={"dish_id": dish.id, "quantity": 1}),
+                        ToolCall(id="np_p", name="preview_order", args={}),
+                    ]
+                ),
+                LLMResponse(text="Preview ready. Confirm to place?"),
+            ]
+        )
+        set_chat_overrides(
+            llm_factory=lambda: t1_llm,
+            mcp_factory=lambda t: MCPToolClient(
+                t, base_url="http://testserver", transport=client._transport
+            ),
+        )
+        r1 = await client.post("/api/chat", headers=headers, json={"message": "add dish and preview"})
+        ev1 = _parse_sse(r1.text)
+        session_id = uuid.UUID(dict(ev1)["session"]["session_id"])
+        cs = (await db_session.execute(select(ChatSession).where(ChatSession.id == session_id))).scalar_one()
+        assert cs.pending_confirmation_id is not None
+
+        # Turn 2: non-approval message (no cart edit!) asking an unrelated question.
+        t2_llm = FakeLLMAdapter(
+            [
+                LLMResponse(
+                    tool_calls=[
+                        ToolCall(
+                            id="np_q",
+                            name="ask_clarification",
+                            args={"question": "Keep 1 portion in cart?"},
+                        )
+                    ]
+                )
+            ]
+        )
+        set_chat_overrides(
+            llm_factory=lambda: t2_llm,
+            mcp_factory=lambda t: MCPToolClient(
+                t, base_url="http://testserver", transport=client._transport
+            ),
+        )
+        r2 = await client.post(
+            "/api/chat",
+            headers=headers,
+            json={"session_id": str(session_id), "message": "what is the spice level?"},
+        )
+        assert r2.status_code == 200
+        await db_session.refresh(cs)
+        assert cs.pending_confirmation_id is None
+
+        # Turn 3: user says "yes" to the unrelated question -> must NOT place an order!
+        t3_llm = FakeLLMAdapter([LLMResponse(text="Okay, keeping 1 portion in your cart.")])
+        set_chat_overrides(
+            llm_factory=lambda: t3_llm,
+            mcp_factory=lambda t: MCPToolClient(
+                t, base_url="http://testserver", transport=client._transport
+            ),
+        )
+        r3 = await client.post(
+            "/api/chat",
+            headers=headers,
+            json={"session_id": str(session_id), "message": "yes"},
+        )
+        ev3 = _parse_sse(r3.text)
+        assert "order" not in [n for n, _ in ev3]
+        assert not any(n == "tool_call" and d.get("name") == "place_order" for n, d in ev3)
+        orders = (await db_session.execute(select(Order).where(Order.user_id == user_id))).scalars().all()
+        assert orders == []
+    finally:
+        set_chat_overrides()
+        reset_chat_rate_limiter()
+        await db_session.execute(delete(Order).where(Order.user_id == user_id))
+        await db_session.execute(delete(User).where(User.id == user_id))
+        await db_session.commit()

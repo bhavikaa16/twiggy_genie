@@ -10,7 +10,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.approval import execute_pending_approval, is_whole_message_approval
+from app.agent.approval import (
+    clear_pending_confirmation,
+    execute_pending_approval,
+    is_whole_message_approval,
+)
 from app.agent.constraints import (
     extract_constraints,
     inject_constraints_into_tool_args,
@@ -188,58 +192,63 @@ async def run_chat_turn(
         yield ("done", {"session_id": str(chat_session.id)})
         return
 
-    # Whole-message approval path in a LATER turn (when a preview is already pending).
-    if chat_session.pending_confirmation_id and is_whole_message_approval(user_text):
-        await _save_message(db, chat_session.id, "user", [{"text": user_text}])
-        t0 = time.monotonic()
-        result = await execute_pending_approval(
-            db, chat_session, mcp_client, high_value_confirmed=False
-        )
-        duration_ms = int((time.monotonic() - t0) * 1000)
+    # Text approval is ONLY valid on the turn immediately following a preview.
+    if chat_session.pending_confirmation_id:
+        if is_whole_message_approval(user_text):
+            await _save_message(db, chat_session.id, "user", [{"text": user_text}])
+            t0 = time.monotonic()
+            result = await execute_pending_approval(
+                db, chat_session, mcp_client, high_value_confirmed=False
+            )
+            duration_ms = int((time.monotonic() - t0) * 1000)
 
-        if result.get("code") == "HIGH_VALUE_NOT_CONFIRMED":
+            if result.get("code") == "HIGH_VALUE_NOT_CONFIRMED":
+                yield (
+                    "confirm_required",
+                    {
+                        "session_id": str(chat_session.id),
+                        "requires_confirm_high_value": True,
+                        "reasons": [result["message"]],
+                    },
+                )
+                reply = result["message"]
+                yield ("token", {"text": reply})
+                await _save_message(db, chat_session.id, "model", [{"text": reply}])
+                yield ("done", {"session_id": str(chat_session.id)})
+                return
+
             yield (
-                "confirm_required",
+                "tool_call",
+                {"name": "place_order", "args": {"source": "approval_gate"}},
+            )
+            yield (
+                "tool_result",
                 {
-                    "session_id": str(chat_session.id),
-                    "requires_confirm_high_value": True,
-                    "reasons": [result["message"]],
+                    "name": "place_order",
+                    "ok": bool(result.get("ok")),
+                    "summary": _summarize_result("place_order", result),
+                    "duration_ms": duration_ms,
+                    "result": result,
                 },
             )
-            reply = result["message"]
+            if result.get("ok"):
+                yield ("order", result)
+                reply = (
+                    f"Order confirmed! Order ID: {result['order_id']}. "
+                    f"Estimated delivery: {result['eta_minutes']} mins."
+                )
+            else:
+                yield ("error", result)
+                reply = result.get("message", "Could not place the order.")
+
             yield ("token", {"text": reply})
             await _save_message(db, chat_session.id, "model", [{"text": reply}])
             yield ("done", {"session_id": str(chat_session.id)})
             return
 
-        yield (
-            "tool_call",
-            {"name": "place_order", "args": {"source": "approval_gate"}},
-        )
-        yield (
-            "tool_result",
-            {
-                "name": "place_order",
-                "ok": bool(result.get("ok")),
-                "summary": _summarize_result("place_order", result),
-                "duration_ms": duration_ms,
-                "result": result,
-            },
-        )
-        if result.get("ok"):
-            yield ("order", result)
-            reply = (
-                f"Order confirmed! Order ID: {result['order_id']}. "
-                f"Estimated delivery: {result['eta_minutes']} mins."
-            )
-        else:
-            yield ("error", result)
-            reply = result.get("message", "Could not place the order.")
-
-        yield ("token", {"text": reply})
-        await _save_message(db, chat_session.id, "model", [{"text": reply}])
-        yield ("done", {"session_id": str(chat_session.id)})
-        return
+        # Any non-approval message invalidates the pending text-consent window
+        # so a later "yes" to an unrelated question cannot trigger place_order.
+        await clear_pending_confirmation(db, chat_session)
 
     # Normal turn: extract tighten-only constraints and persist them on the session.
     extracted = extract_constraints(user_text)

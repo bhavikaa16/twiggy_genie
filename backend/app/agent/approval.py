@@ -62,6 +62,22 @@ def is_whole_message_approval(message: str) -> bool:
     return cleaned in _APPROVAL_PHRASES
 
 
+async def clear_pending_confirmation(
+    db: AsyncSession,
+    chat_session: ChatSession,
+) -> None:
+    """Clear any pending confirmation state on a chat session."""
+    if (
+        chat_session.pending_confirmation_id is None
+        and chat_session.pending_requires_high_value is None
+    ):
+        return
+    chat_session.pending_confirmation_id = None
+    chat_session.pending_requires_high_value = None
+    db.add(chat_session)
+    await db.commit()
+
+
 async def execute_pending_approval(
     db: AsyncSession,
     chat_session: ChatSession,
@@ -103,10 +119,7 @@ async def execute_pending_approval(
     )
 
     if result.get("ok"):
-        chat_session.pending_confirmation_id = None
-        chat_session.pending_requires_high_value = None
-        db.add(chat_session)
-        await db.commit()
+        await clear_pending_confirmation(db, chat_session)
     elif result.get("code") in {
         "CONFIRMATION_INVALID",
         "CONFIRMATION_EXPIRED",
@@ -114,9 +127,6 @@ async def execute_pending_approval(
         "CART_CHANGED",
         "EMPTY_CART",
     }:
-        chat_session.pending_confirmation_id = None
-        chat_session.pending_requires_high_value = None
-        db.add(chat_session)
-        await db.commit()
+        await clear_pending_confirmation(db, chat_session)
 
     return result
