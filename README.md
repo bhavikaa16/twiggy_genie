@@ -214,7 +214,7 @@ Real bugs caught and fixed by inspecting the dataset, running tests, and running
 
 0. **Live eval runner DB mismatch & incomplete chunked read (`evals/run_evals.py`)**
    - *Symptom:* Running `evals/run_evals.py --limit 25 --resume` failed with `httpx.RemoteProtocolError: peer closed connection without sending complete message body (incomplete chunked read)`, and `run_live_intents()` queried `TEST_DATABASE_URL` instead of `DATABASE_URL` (where the running server at `127.0.0.1:8000` creates eval users).
-   - *Fix:* Pointed `run_live_intents()` at `settings.database_url`, switched to `client.stream("POST", "/api/chat", ...)` with `timeout=180.0` and 1 retry on transient disconnects, and added live per-intent progress logs. Re-run: **`25/25` live intents passed (`0/25` violations)** and **`5/5` multi-turn scripts passed**.
+   - *Fix:* Pointed `run_live_intents()` at `settings.database_url`, switched to `client.stream("POST", "/api/chat", ...)` with `timeout=180.0` and 1 retry on transient disconnects, and added live per-intent progress logs. Re-run: **`40/40` live intents passed (`0/40` violations)** and **`5/5` multi-turn scripts passed**.
 
 1. **Stale cart quantity after edit (`backend/app/domain/cart.py`)**
    - *Symptom:* In `test_agent_multiturn_constraints_edit_strip_and_approval`, calling `add_to_cart(quantity=2, mode="set")` updated Postgres to `2` but returned `quantity: 1` in the SSE `cart` event.
