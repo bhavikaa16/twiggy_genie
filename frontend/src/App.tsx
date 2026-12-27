@@ -41,6 +41,7 @@ export default function App() {
   const [suggestions, setSuggestions] = useState<ContextSuggestions | null>(
     null,
   );
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(false);
 
   const speak = useCallback(
@@ -93,12 +94,16 @@ export default function App() {
   useEffect(() => {
     if (!token || !user) return;
     let cancelled = false;
+    setSuggestionsLoading(true);
     fetchContextSuggestions(token, weather)
       .then((res) => {
         if (!cancelled) setSuggestions(res);
       })
       .catch(() => {
         if (!cancelled) setSuggestions(null);
+      })
+      .finally(() => {
+        if (!cancelled) setSuggestionsLoading(false);
       });
     return () => {
       cancelled = true;
@@ -221,6 +226,7 @@ export default function App() {
             usualOrder={usualOrder}
             weather={weather}
             suggestions={suggestions}
+            suggestionsLoading={suggestionsLoading}
             liveOrder={liveStatus}
             ttsEnabled={ttsEnabled}
             onToggleTts={() => setTtsEnabled((v) => !v)}

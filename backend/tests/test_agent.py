@@ -455,6 +455,7 @@ async def test_agent_high_value_requires_second_approval_and_context_suggestions
         assert cdata["ok"] is True
         assert cdata["weather"] == "rainy"
         assert cdata["filters_applied"]["min_spice"] >= 3
+        assert len(cdata["suggestions"]) >= 3
     finally:
         set_chat_overrides()
         reset_chat_rate_limiter()
@@ -541,6 +542,52 @@ async def test_chat_sessions_list_messages_and_404_isolation(
         set_chat_overrides()
         reset_chat_rate_limiter()
         await db_session.execute(delete(User).where(User.id.in_([u1_id, u2_id])))
+        await db_session.commit()
+
+
+async def test_weather_tabs_return_distinct_safe_suggestions(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Clear/rainy/hot/cold return distinct real dishes respecting safety + budget."""
+    await seed_database(db_session)
+    tok_resp = await client.post(
+        "/api/eval/token",
+        json={"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 400},
+    )
+    token = tok_resp.json()["token"]
+    user_id = uuid.UUID(decode_access_token(token)["sub"])
+    headers = {"Authorization": f"Bearer {token}"}
+
+    try:
+        by_weather: dict[str, list[dict[str, Any]]] = {}
+        for weather in ("clear", "rainy", "hot", "cold"):
+            resp = await client.get(
+                f"/api/context/suggestions?weather={weather}",
+                headers=headers,
+            )
+            assert resp.status_code == 200, resp.text
+            data = resp.json()
+            assert data["ok"] is True and data["weather"] == weather
+            items = data["suggestions"]
+            assert 3 <= len(items) <= 4
+            for item in items:
+                assert {"dish_name", "restaurant_name", "price", "eta_mins", "prompt"} <= item.keys()
+                assert item["price"] <= 400
+                assert item["prompt"] == f"Order {item['dish_name']} from {item['restaurant_name']}"
+            by_weather[weather] = items
+
+        # Verify distinct recommendation sets across weather tabs.
+        sets = {w: {i["dish_id"] for i in items} for w, items in by_weather.items()}
+        assert sets["hot"] != sets["rainy"]
+        assert sets["hot"] != sets["cold"]
+        assert sets["clear"] != sets["hot"]
+        assert sets["clear"] != sets["rainy"]
+        # Hot picks prioritize mild dishes (spice_level <= 1); rainy prioritizes spicy (>= 3).
+        assert all(i["spice_level"] <= 1 for i in by_weather["hot"])
+        assert all(i["spice_level"] >= 3 for i in by_weather["rainy"])
+    finally:
+        await db_session.execute(delete(User).where(User.id == user_id))
         await db_session.commit()
 
 

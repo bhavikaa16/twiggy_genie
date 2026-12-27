@@ -33,6 +33,7 @@ interface ChatProps {
   usualOrder: UsualOrder | null;
   weather: string;
   suggestions: ContextSuggestions | null;
+  suggestionsLoading?: boolean;
   liveOrder: {
     order_id: string;
     status: string;
@@ -54,6 +55,7 @@ export function Chat({
   usualOrder,
   weather,
   suggestions,
+  suggestionsLoading,
   liveOrder,
   ttsEnabled,
   onToggleTts,
@@ -118,7 +120,11 @@ export function Chat({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <div
+          className={`flex items-center gap-1.5 overflow-x-auto pb-0.5 transition-opacity ${
+            suggestionsLoading ? "opacity-60" : "opacity-100"
+          }`}
+        >
           {usualOrder && (
             <button
               type="button"
@@ -134,19 +140,24 @@ export function Chat({
               Order your usual from {usualOrder.restaurantName}?
             </button>
           )}
-          {suggestions?.restaurants.slice(0, 3).map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              disabled={sending}
-              onClick={() =>
-                onSend(`Show me safe options from ${r.name} (${r.id})`)
-              }
-              className="shrink-0 px-2.5 py-1 rounded-full bg-stone-50 border border-stone-200 hover:border-brand-300 hover:bg-brand-50/50 text-stone-700 text-[11px] font-medium transition"
-            >
-              {r.name} · {r.eta_minutes}m
-            </button>
-          ))}
+          {suggestionsLoading && (!suggestions?.suggestions || suggestions.suggestions.length === 0) ? (
+            <span className="text-[11px] text-stone-400 px-1 py-1">
+              Loading {weather} picks…
+            </span>
+          ) : (
+            suggestions?.suggestions?.map((item) => (
+              <button
+                key={`${weather}-${item.dish_id}`}
+                type="button"
+                disabled={sending}
+                onClick={() => onSend(item.prompt)}
+                title={`${item.prompt} · ${item.eta_mins}m · spice ${item.spice_level}/5`}
+                className="shrink-0 px-2.5 py-1 rounded-full bg-stone-50 border border-stone-200 hover:border-brand-300 hover:bg-brand-50/50 text-stone-700 text-[11px] font-medium transition"
+              >
+                {item.dish_name} · {item.restaurant_name} · ₹{item.price}
+              </button>
+            ))
+          )}
         </div>
       </div>
 

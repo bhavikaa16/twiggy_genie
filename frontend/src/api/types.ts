@@ -111,12 +111,26 @@ export interface SuggestionRestaurant {
   }>;
 }
 
+export interface ContextSuggestionItem {
+  dish_id: string;
+  dish_name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  cuisine: string;
+  price: number;
+  spice_level: number;
+  rating: number;
+  eta_mins: number;
+  prompt: string;
+}
+
 export interface ContextSuggestions {
   ok: boolean;
   ist_time: string;
   meal_period: string;
   weather: string;
   filters_applied: Record<string, unknown>;
+  suggestions: ContextSuggestionItem[];
   restaurants: SuggestionRestaurant[];
   notes: string[];
 }
